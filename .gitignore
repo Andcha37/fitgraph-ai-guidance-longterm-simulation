@@ -21,3 +21,6 @@ __pycache__/
 
 # Notion log drafts contain KNHANES aggregate results; kept local until the release conditions are confirmed.
 notion_log_*.md
+
+# Local-only reports with KNHANES-derived numbers.
+reports/

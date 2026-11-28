@@ -41,9 +41,24 @@ def a10_of(age: int) -> str:
     raise ValueError(age)
 
 
+def complete_probs(probs: dict) -> dict:
+    """Fill suppressed categories. If exactly one level is suppressed (n<30), it gets
+    the remainder 1 - sum(known shares), because the levels partition the cell.
+    With two or more suppressed levels, the remainder is split evenly (assumption).
+    This happens locally inside the generator only; the parameter file stays suppressed."""
+    known = {k: float(v) for k, v in probs.items() if isinstance(v, (int, float))}
+    missing = [k for k in probs if k not in known]
+    if missing:
+        rem = max(0.0, 1.0 - sum(known.values()))
+        for k in missing:
+            known[k] = rem / len(missing)
+    return {k: known[k] for k in probs}
+
+
 def _cat(rng, probs: dict) -> str:
-    keys = [k for k, v in probs.items() if isinstance(v, (int, float))]
-    p = np.array([probs[k] for k in keys], float)
+    full = complete_probs(probs)
+    keys = list(full)
+    p = np.array([full[k] for k in keys], float)
     return keys[rng.choice(len(keys), p=p / p.sum())]
 
 
