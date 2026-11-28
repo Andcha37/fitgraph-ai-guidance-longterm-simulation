@@ -172,6 +172,48 @@ def constraints(gen: pd.DataFrame, meta: dict) -> dict:
                                 and gen.HE_wt.between(30, 200).all())}}
 
 
+# Expected number of evaluable cells per check (docs/validation_criteria.md). A check whose
+# target cells are missing or suppressed reports those cells as NOT EVALUATED and never
+# passes them automatically.
+EXPECTED = {"reproduction.R1": 1, "reproduction.R2": 18, "reproduction.R3": 16, "reproduction.R4": 40,
+            "reproduction.R5": 2, "reproduction.R6": 2, "heldout.H1": 16, "heldout.H2": 6,
+            "heldout.H3": 8, "heldout.H4": 2, "heldout.H4_full": 2}
+HOLDOUT_SCOPE = {
+    "heldout.H1": "FULL holdout: (H, logW) fitted on 2022–2023 only, compared with 2024.",
+    "heldout.H2": "FULL holdout: as H1.",
+    "heldout.H3": "PARTIAL holdout: the PBF model uses 2022 only, but its (H, W) inputs come from the 2022–2024 pooled fit, which includes 2023.",
+    "heldout.H4": "PARTIAL holdout: the PBF model uses 2022 only, but its (H, W) inputs come from the 2022–2024 pooled fit, which includes 2024.",
+    "heldout.H4_full": "FULL holdout (added 2026-11-29 under FG-P2-003, before running): (H, W) from the 2022–2023 fit and PBF from 2022, compared with 2024 ages 40–64; pass if |z| < 2.",
+}
+
+
+
+def heldout_full(params: dict, audit: dict, n: int, seed: int) -> dict:
+    gen, _ = pg.generate(params, n, seed + 3, hw_source="fit_2022_2023")
+    bc24 = audit["years"]["2024"]["domains"]["body_composition"]["by_stratum"]
+    cells = {}
+    for s in (1, 2):
+        tv = bc24.get(f"sex={s}", {}).get("variables", {}).get("BIA_PBF", {})
+        sub = gen[(gen.sex == s) & gen.age.between(40, 64)]
+        if "weighted_mean" in tv and len(sub) > 1:
+            z = _z(sub.BIA_PBF.mean(), tv["weighted_mean"], tv["se_linearization"], sub.BIA_PBF.std() / math.sqrt(len(sub)))
+            cells[str(s)] = {"gen": float(sub.BIA_PBF.mean()), "target": tv["weighted_mean"], "z": z, "pass": abs(z) < 2}
+    return {"cells": cells, "pass": bool(cells) and all(c["pass"] for c in cells.values())}
+
+
+def generator_diagnostics(gen: pd.DataFrame, meta: dict, params: dict) -> dict:
+    """Report-only diagnostics requested in FG-P2-003 Task D (no pass/fail)."""
+    p = params["params"]
+    filled = {cell: [k for k, v in d["p"].items() if not _num(v)] for cell, d in p["be5"].items()}
+    return {"alm_capped_at_ffm": int(meta.get("alm_capped", 0)),
+            "alm_nonpositive": int((gen.ALM <= 0).sum()),
+            "sleep_below_4h": int((gen.SLP_WEEK < 4).sum()), "sleep_above_11h": int((gen.SLP_WEEK > 11).sum()),
+            "sleep_range": [float(gen.SLP_WEEK.min()), float(gen.SLP_WEEK.max())],
+            "suppressed_be5_levels_filled": {k: v for k, v in filled.items() if v},
+            "suppressed_fill_rule": "one suppressed level = remainder; two or more = equal split (assumption)",
+            "weight_tails_note": "H2 compares p5/p95 with the 2024 data"}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--params", required=True, type=Path)
@@ -185,9 +227,30 @@ def main(argv=None) -> int:
     gen, meta = pg.generate(params, a.n, a.seed)
     rep = {"criteria": "docs/validation_criteria.md", "n": a.n, "seed": a.seed, "generator_meta": meta,
            "reproduction": reproduction(gen, params, audit), "heldout": heldout(params, audit, a.n, a.seed),
-           "constraints": constraints(gen, meta)}
-    rep["summary"] = {f"{grp}.{k}": v.get("pass") for grp in ("reproduction", "heldout", "constraints")
-                      for k, v in rep[grp].items()}
+           "constraints": constraints(gen, meta), "diagnostics": generator_diagnostics(gen, meta, params)}
+    rep["heldout"]["H4_full"] = heldout_full(params, audit, a.n, a.seed)
+    summary, counts = {}, {}
+    for grp in ("reproduction", "heldout", "constraints"):
+        for k, v in rep[grp].items():
+            key = f"{grp}.{k}"
+            if key in EXPECTED:
+                cells = v.get("cells")
+                if isinstance(cells, dict) and cells and all("gen" not in x for x in cells.values() if isinstance(x, dict)) and k == "H2":
+                    got = sum(len(x) for x in cells.values())
+                elif isinstance(cells, dict):
+                    got = len(cells)
+                else:
+                    got = 1
+                ne = max(0, EXPECTED[key] - got)
+                counts[key] = {"expected": EXPECTED[key], "evaluated": got, "not_evaluated": ne}
+                status = "PASS" if v.get("pass") else "FAIL"
+                summary[key] = status if ne == 0 else f"{status} ({got}/{EXPECTED[key]} evaluated, {ne} NOT EVALUATED)"
+            else:
+                summary[key] = "PASS" if v.get("pass") else "FAIL"
+            if key in HOLDOUT_SCOPE:
+                v["scope"] = HOLDOUT_SCOPE[key]
+    rep["evaluation_counts"] = counts
+    rep["summary"] = summary
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(rep, ensure_ascii=False, indent=2, default=float), encoding="utf-8")
     print(json.dumps(rep["summary"], indent=1, default=bool))

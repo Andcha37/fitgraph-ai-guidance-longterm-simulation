@@ -40,7 +40,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fitgraph_knhanes_audit as au  # noqa: E402
 
-FIT_VERSION = "0.1.0"
+FIT_VERSION = "0.2.0"  # + KNHANES grip strength aggregates (FG-P2-003 Task A)
 SUP = au.SUPPRESSED
 AGE5 = [(18, 24), (25, 29), (30, 34), (35, 39), (40, 44), (45, 49), (50, 54), (55, 59), (60, 64)]
 AGE10 = [(18, 29), (30, 39), (40, 49), (50, 64)]
@@ -48,7 +48,11 @@ QS = [0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99]
 
 COLS = ["ID", "year", "kstrata", "psu", "sex", "age", "BE5_1", "wt_itvex", "wt_tot", "wt_bia",
         "HE_ht", "HE_wt", "BIA_ex", "BIA_FFM", "BIA_BFM", "BIA_PBF",
-        "BIA_LRA", "BIA_LLA", "BIA_LRL", "BIA_LLL", "BP16_1", "BP16_2", "N_EN", "N_PROT"]
+        "BIA_LRA", "BIA_LLA", "BIA_LRL", "BIA_LLL", "BP16_1", "BP16_2", "N_EN", "N_PROT",
+        "GS_mea_r_1", "GS_mea_r_2", "GS_mea_l_1", "GS_mea_l_2"]
+# Guide §3-7 (p.192) and §4-8 (p.14): grip measured 2022 age 10+, 2023 age 65+, 2024 age 40+;
+# since 2019 the statistic is the max of the measured hand(s); two trials per hand from 2022.
+GRIP_AGE = {"2022": (10, 200), "2023": (65, 200), "2024": (40, 200)}
 
 
 # ---------------------------------------------------------------- data prep
@@ -74,6 +78,11 @@ def prep_year(df: pd.DataFrame, year: str) -> pd.DataFrame:
     out["in_age_sex"] = out["age"].between(18, 64) & out["sex"].isin([1, 2])
     out["pop"] = out["in_age_sex"] & out["BE5_1"].isin([2, 3, 4, 5, 6])
     out["bia_ok"] = out["BIA_ex"] == 1
+    g = out[["GS_mea_r_1", "GS_mea_r_2", "GS_mea_l_1", "GS_mea_l_2"]]
+    g = g.where((g > 0) & (g < 150))                 # guard against non-measurement codes
+    out["GRIP"] = g.max(axis=1, skipna=True)         # max over both hands and both trials
+    lo, hi = GRIP_AGE.get(year, (0, 200))
+    out["grip_cov"] = out["age"].between(lo, hi)
     return out
 
 
@@ -283,6 +292,42 @@ def fit(frames: dict[str, pd.DataFrame], min_cell: int = 30) -> dict:
             res["sleep"][f"{s}|{lo}-{hi}"] = {"n_unweighted": n, "mean": au.weighted_mean(yv, wv),
                                              "sd": au.weighted_sd(yv, wv), "quantiles": wquant(yv, wv)}
     res["sleep_note"] = "2022–2023 self-reported average hours; 2024 time-in-bed is a different construct and is excluded here."
+
+    # 9. Grip strength (FG-P2-003 Task A): Korean strength anchor. NOT converted to 1RM.
+    grip: dict = {"note": ("GRIP = max of the right/left 1st/2nd trials (kg). Survey coverage: 2022 age 10+, "
+                           "2023 age 65+ (out of scope), 2024 age 40+. Primary = 2022 (all 18–64); 2024 40–64 is a check. "
+                           "Grip is not converted to barbell 1RM here; any link needs data that measured both.")}
+    for y, w in (("2022", "wt_itvex"), ("2024", "wt_itvex")):
+        F = frames[y].copy()
+        F["a10"] = band_of(F["age"], AGE10)
+        base = F["pop"] & F["grip_cov"] & F["GRIP"].notna() & F[w].gt(0)
+        gy: dict = {"coverage_n": {str(s): int((F["pop"] & F["grip_cov"] & (F.sex == s)).sum()) for s in (1, 2)},
+                    "measured_n": {str(s): int((base & (F.sex == s)).sum()) for s in (1, 2)}, "cells": {}}
+        for s in (1, 2):
+            for lo, hi in AGE10:
+                cell = base & (F.sex == s) & (F.a10 == f"{lo}-{hi}")
+                n = int(cell.sum())
+                if n < min_cell:
+                    gy["cells"][f"{s}|{lo}-{hi}"] = {"n_unweighted": SUP}
+                    continue
+                yv, wv = F.loc[cell, "GRIP"].to_numpy(float), F.loc[cell, w].to_numpy(float)
+                gy["cells"][f"{s}|{lo}-{hi}"] = {"n_unweighted": n, "mean": au.weighted_mean(yv, wv),
+                                                 "sd": au.weighted_sd(yv, wv), "quantiles": wquant(yv, wv)}
+            gy[f"reg_{s}"] = wls_fit(F, "GRIP", ["age", "HE_ht", "HE_wt"], w, base & (F.sex == s), min_cell)
+        grip[y] = gy
+    F22 = frames["2022"]
+    for s in (1, 2):
+        m = F22["pop"] & F22["bia_ok"] & F22["GRIP"].notna() & (F22.sex == s)
+        grip["2022"][f"reg_ffm_{s}"] = wls_fit(F22, "GRIP", ["age", "BIA_FFM"], "wt_bia", m, min_cell)
+        grip["2022"][f"reg_alm_{s}"] = wls_fit(F22, "GRIP", ["age", "ALM"], "wt_bia", m, min_cell)
+        # grip by resistance-training days (descriptive association only)
+        for d in (2, 3, 4, 5, 6):
+            mm = F22["pop"] & F22["grip_cov"] & F22["GRIP"].notna() & (F22.sex == s) & (F22.BE5_1 == d) & F22.wt_itvex.gt(0)
+            n = int(mm.sum())
+            grip["2022"].setdefault("by_be5", {})[f"{s}|{d}"] = (
+                {"n_unweighted": n, "mean": float(np.average(F22.loc[mm, "GRIP"], weights=F22.loc[mm, "wt_itvex"]))}
+                if n >= min_cell else {"n_unweighted": SUP})
+    res["grip"] = grip
 
     # 8. Nutrition (single-day recall) | S, age, W
     res["nutrition"] = {}

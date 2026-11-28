@@ -36,6 +36,11 @@ def synth_body(year, n=5000):
         df[c] = (alm * f / .5).round(2)
     if year == 2024:
         df.loc[df.age < 40, [c for c in df.columns if c.startswith("BIA_")]] = np.nan
+    grip = np.where(male, 40, 25) + 0.15 * (df.BIA_FFM - 48) + rng.normal(0, 4, n)
+    for c in ("GS_mea_r_1", "GS_mea_r_2", "GS_mea_l_1", "GS_mea_l_2"):
+        df[c] = (grip + rng.normal(0, 1.5, n)).round(1)
+    cov = {2022: 10, 2023: 65, 2024: 40}[year]
+    df.loc[df.age < cov, ["GS_mea_r_1", "GS_mea_r_2", "GS_mea_l_1", "GS_mea_l_2"]] = np.nan
     return df
 
 
@@ -102,6 +107,18 @@ class FitGenTests(unittest.TestCase):
         s = rep["summary"]
         for k in ("reproduction.R1", "reproduction.R2", "reproduction.R4", "constraints.C1", "constraints.C2"):
             self.assertTrue(s[k], k)
+
+    def test_grip_is_max_of_trials_and_2024_under40_absent(self):
+        g = self.params["params"]["grip"]
+        frames = {y: mf.prep_year(f.copy(), y) for y, f in self.raw.items()}
+        F = frames["2022"]
+        m = F["pop"] & F["GRIP"].notna() & (F.sex == 1) & F.age.between(30, 39)
+        exp = np.average(F.loc[m, "GRIP"], weights=F.loc[m, "wt_itvex"])
+        self.assertAlmostEqual(g["2022"]["cells"]["1|30-39"]["mean"], exp, places=8)
+        raw = self.raw["2022"].loc[F.index[m][0], ["GS_mea_r_1", "GS_mea_r_2", "GS_mea_l_1", "GS_mea_l_2"]]
+        self.assertEqual(F.loc[F.index[m][0], "GRIP"], raw.max())
+        self.assertEqual(g["2024"]["cells"]["1|18-29"]["n_unweighted"], mf.SUP)
+        self.assertGreater(g["2022"]["reg_ffm_1"]["coef"]["BIA_FFM"], 0)
 
     def test_params_contain_no_row_values(self):
         txt = json.dumps(self.params, default=float)

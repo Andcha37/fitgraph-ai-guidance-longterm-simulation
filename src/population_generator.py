@@ -100,7 +100,9 @@ def generate(params: dict, n: int, seed: int, pbf_source: str = "primary_2022_wt
         ffm = round(w - fm, 2)                           # identity W = FM + FFM holds up to 0.01 rounding
         af = p["alm"][str(sex)]
         alm = _lin(af, {"age": age, "HE_ht": h, "BIA_FFM": ffm}) + rng.normal(0, af["resid_sd"])
-        alm = min(alm, ffm)                              # appendicular lean cannot exceed total FFM
+        if alm > ffm:                                    # appendicular lean cannot exceed total FFM
+            alm = ffm
+            rejects["alm_capped"] = rejects.get("alm_capped", 0) + 1
         d = int(_cat(rng, p["be5"][f"{sex}|{a10}"]["p"]))
         sl = p["sleep"][f"{sex}|{a10}"]
         slp = float(rng.normal(sl["mean"], sl["sd"])) if "mean" in sl else np.nan
@@ -114,7 +116,8 @@ def generate(params: dict, n: int, seed: int, pbf_source: str = "primary_2022_wt
             row["N_EN_singleday"] = round(float(np.exp(_lin(nu["logEN"], x) + rng.normal(0, nu["logEN"]["resid_sd"]))), 0)
         rows.append(row)
     meta = {"generator": "population_generator.py", "version": GEN_VERSION, "seed": seed, "n": n,
-            "pbf_source": pbf_source, "hw_source": hw_source, "rejections": rejects, "limits": LIMITS,
+            "pbf_source": pbf_source, "hw_source": hw_source, "rejections": {k: v for k, v in rejects.items() if k != "alm_capped"},
+            "alm_capped": rejects.get("alm_capped", 0), "limits": LIMITS,
             "assumptions": [
                 "Age is uniform within each 5-year band.",
                 "(height, log weight) is bivariate normal within sex x 10-year band.",

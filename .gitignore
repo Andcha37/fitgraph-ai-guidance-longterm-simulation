@@ -24,3 +24,6 @@ notion_log_*.md
 
 # Local-only reports with KNHANES-derived numbers.
 reports/
+
+# Local-only working tables derived from KNHANES code books (not redistributed).
+local/

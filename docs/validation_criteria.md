@@ -40,3 +40,13 @@ Why these thresholds: a well-specified model should give |z| < 2 for about 95% o
 
 ## Representativeness claim
 Passing these checks supports only this claim: the generator reproduces the weighted KNHANES 2022–2024 distribution of the listed variables for Korean adults aged 18–64 who did resistance training on ≥1 day in the past week. It doesn't validate unobserved variables, longitudinal behaviour, or individual-level realism.
+
+## Addendum — 2026-11-29 (FG-P2-003 Task D), written before running
+These additions only change how results are reported. The criteria above are unchanged.
+- Every check now reports the number of cells it evaluated. A cell whose target is missing or suppressed is reported as **NOT EVALUATED** and never counts as a pass.
+- Holdout scope is labelled. H1 and H2 are **full** holdouts. H3 and H4 are **partial**, because the (H, W) inputs come from a pooled fit that includes the target year.
+- **H4_full** (new, full holdout): (H, W) fitted on 2022–2023 and PBF fitted on 2022, compared with 2024 ages 40–64 per sex. Pass if |z| < 2.
+- Report-only diagnostics (no pass/fail):
+  - how many ALM draws were capped at FFM, and how many were non-positive
+  - how many weekly sleep draws fell below 4 h or above 11 h, and the sleep range
+  - which BE5_1 levels were filled from suppressed cells, and the fill rule
