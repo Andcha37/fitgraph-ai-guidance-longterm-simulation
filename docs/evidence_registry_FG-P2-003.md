@@ -84,7 +84,7 @@ Rule: ALM and FFM are not substituted for whole-body SMM. SMM stays **undetermin
 | Ha 2024 J Bone Metab (PMC11416876) | Not used | Its equations are on z-scores |
 | PMC9323664 | Not used | Not accessible |
 | K-FIND D220-748080000-0075 (americano HOT, Caffe Tiamo) | 42.50 mg/100 g mapped to code 15087 (domestic_category) | Verified on the K-FIND page |
-| KCA coffee-mix test (regular 41.9–53.8 mg/stick) | Coffee-mix codes: 349–448 mg/100 g (12 g/stick from the 24RC record median); mid 399 = range-centre assumption; low/high scenarios | KCA page not opened by Claude (script-rendered); the values are researcher-provided |
+| KCA coffee-mix test (regular 41.9–53.8 mg/stick) | Coffee-mix codes: 349–448 mg/100 g (12 g/stick conversion basis; how it was derived is recorded in the local report); mid 399 = range-centre assumption; low/high scenarios | KCA page not opened by Claude (script-rendered); the values are researcher-provided |
 | KCA americano 125 mg/cup, cold brew 212 mg/cup, latte mix 25.0–47.3 mg/stick | Comparison only | No confirmed serving weight, so not converted |
 | MFDS 통합식품영양성분정보 CSV (data.go.kr; downloaded by the researcher) | Checked: no caffeine column | Not used |
 

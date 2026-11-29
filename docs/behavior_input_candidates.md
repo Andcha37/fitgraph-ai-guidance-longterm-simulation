@@ -30,7 +30,7 @@
 | quality | int 1–5, nullable | fg:sleepQuality | 1–5 | no | — | none | — |
 | method | 'self_report' \| 'wearable' \| 'app' | fg:sleepRecordMethod | — | yes | — | scenario constant | — |
 
-**Initial conditioning:** sex × 10-year band mean sleep (SLP_WEEK, generator). Values below 3 h or above 14 h are flagged (`sleep_out_of_range`, share ≤ 0.02% per seed).
+**Initial conditioning:** sex × 10-year band mean sleep (SLP_WEEK, generator). Values below 3 h or above 14 h are flagged (`sleep_out_of_range`; its share is reported in the local report).
 
 **Date boundary:** an episode belongs to the wake date.
 

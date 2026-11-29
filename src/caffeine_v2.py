@@ -753,15 +753,15 @@ DOMESTIC_ROWS = [
      "reviewer_note": "Domestic single-product value applied to the generic americano code; replaces USDA brewed coffee 40 mg/100 g"},
 ]
 # Regular sweetened coffee-mix sticks. KCA regular coffee-mix range 41.9-53.8 mg/stick (researcher-provided; Claude could
-# not open the KCA page). Serving weight: the 24RC record median for 27018 (맥심모카골드커피믹스) and 15122 is exactly 12.0 g in
-# 2022-2024 (aggregate code_frequency), i.e. one powder stick is recorded; 12 g per stick is therefore the conversion basis.
+# not open the KCA page). Serving weight: 12 g per powder stick is the conversion basis; the unit check that supports it
+# (24RC record level, aggregate) is recorded in the local report only.
 STICK_G = 12.0
 MIX_REGEX = r"^커피믹스,(?!.*(?:디카페인|카푸치노|아이스커피믹스 블랙|부드러운블랙|스위트아메리카노|카페라떼|라떼)).*|^커피, 커피가루, 설탕, 크림, 인스턴트$"
 MIX_LOW = per_serving_to_100g(41.9, STICK_G)
 MIX_HIGH = per_serving_to_100g(53.8, STICK_G)
 MIX_ROW = {"name_regex": MIX_REGEX, "match_type": "domestic_category", "low": MIX_LOW, "high": MIX_HIGH,
            "source_id": "KCA coffee-mix product test, regular mix 41.9-53.8 mg/stick (researcher-provided, not opened by Claude); "
-                        "12 g/stick from the 24RC record median",
+                        "12 g/stick conversion basis (unit check in the local report)",
            "source_url": "https://www.kca.go.kr/", "source_date": None,
            "confidence": "low-medium (range; value = range-centre assumption unless level=low/high)",
            "reviewer_note": "Sweetened regular coffee-mix stick; mg/stick / 12 g x 100"}

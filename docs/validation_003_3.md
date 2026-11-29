@@ -104,14 +104,7 @@ Each also carries the D4 input-output map. Every source carries an access level:
 
 ## Addendum (2026-11-29, after results): nutrition default model
 - N-sel picked N2_emp (6/11 cells, against 5/11 for N1_emp).
-- The generated Δ/E_macro distribution showed that only N1_emp keeps the observed energy–macronutrient relation:
-
-| Source | p25 / p50 / p75 |
-|---|---|
-| 2024 observed | −0.002 / 0.008 / 0.020 |
-| N1_emp | −0.009 / 0.010 / 0.037 |
-| N2_emp | −0.049 / 0.046 / 0.149 |
-
+- The generated Δ/E_macro distribution showed that only N1_emp keeps the observed energy–macronutrient relation. N2_emp and N1_mvn spread Δ several times wider than observed. The KNHANES-based quantiles are kept in the local report only (reports/FG-P2-003-3_report.md).
 - Energy consistency is an L1 constraint (design §21.2), so the generator default is **N1_emp**.
 - **The researcher confirmed N1_emp on 2026-11-29.**
 - N2 stays available as an option.

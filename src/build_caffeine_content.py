@@ -40,7 +40,7 @@ RULES = [
     (r"커피음료|커피, 캔|커피우유|가공우유, 커피맛|모카치노", 171880, None, "RTD milk-based sweetened coffee"),
     (r"에스프레소", 171891, None, "espresso"),
     (r"아메리카노\(2샷\)", 171890, None, "brewed coffee (Korean americano assumed similar strength)"),
-    (r"^커피, 원두$", 171890, None, "brewed coffee. Unit check (2026-11-29, aggregate): median record intake 360 g, so the recorded amount is the brewed beverage, not beans"),
+    (r"^커피, 원두$", 171890, None, "brewed coffee (unit check recorded in the local report: the recorded amount is the brewed beverage, not beans)"),
     (r"커피분말|커피,분말|커피가루, 인스턴트", 171893, None, "instant coffee, regular, powder"),
     (r"에너지드링크|고카페인|핫식스", 174821, None, "energy drink"),
     (r"레드불", 173210, None, "Red Bull"),
