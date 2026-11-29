@@ -234,9 +234,22 @@ def corr_lambda(sp2: dict, sex: int, lam: float, which: str = "R_normal_score") 
 
 
 # ------------------------------------------------------------------ generation
+def body_corr_factor(R: np.ndarray, rho: float) -> np.ndarray:
+    """Cholesky factor of R - rho^2 11^T (FG-P2-003-2 body-score copula). Raises ValueError if not PD."""
+    M = R - rho ** 2 * np.ones((3, 3))
+    try:
+        return np.linalg.cholesky(M)
+    except np.linalg.LinAlgError as e:
+        raise ValueError(f"R_lambda - rho^2 11^T not positive definite for rho={rho}") from e
+
+
 def draw(sp2: dict, model: str, sex: np.ndarray, age: np.ndarray, bw: np.ndarray, rng: np.random.Generator,
-         lam: float = 0.75, age_scen: str = "AGE_NEAREST", max_draws: int = MAX_DRAWS) -> tuple[dict, dict]:
-    """Latent e1RM (kg) for three lifts with joint rejection. Returns (columns, meta)."""
+         lam: float = 0.75, age_scen: str = "AGE_NEAREST", max_draws: int = MAX_DRAWS,
+         body_score: np.ndarray | None = None, rho: float = 0.0) -> tuple[dict, dict]:
+    """Latent e1RM (kg) for three lifts with joint rejection. Returns (columns, meta).
+    Optional body-score copula (sensitivity): z = rho*A*1 + L_rho eps with L_rho L_rho^T = R_lambda - rho^2 11^T."""
+    if rho != 0.0 and body_score is None:
+        raise ValueError("rho != 0 needs body_score")
     n = len(sex)
     val = np.full((n, 3), np.nan)
     flags = {"age_extrapolated": np.zeros(n, bool), **{f"bw_extrapolated_{l}": np.zeros(n, bool) for l in LIFTS}}
@@ -246,7 +259,8 @@ def draw(sp2: dict, model: str, sex: np.ndarray, age: np.ndarray, bw: np.ndarray
         idx = np.where(sex == s)[0]
         if not len(idx):
             continue
-        Lc = np.linalg.cholesky(corr_lambda(sp2, s, lam))
+        Rl = corr_lambda(sp2, s, lam)
+        Lc = np.linalg.cholesky(Rl) if rho == 0.0 else body_corr_factor(Rl, rho)
         gs = {}
         for l in LIFTS:
             g, ax = age_g(sp2["marginals"]["lifts"][l][str(s)], age[idx].astype(float), age_scen)
@@ -259,6 +273,8 @@ def draw(sp2: dict, model: str, sex: np.ndarray, age: np.ndarray, bw: np.ndarray
             if tries[pending].max() > max_draws:
                 raise RuntimeError(f"rejection cap {max_draws} reached for {int((tries > max_draws).sum())} people")
             z = rng.standard_normal((len(pending), 3)) @ Lc.T
+            if rho != 0.0:
+                z = z + rho * np.asarray(body_score, float)[pending][:, None]
             pos = np.searchsorted(idx, pending)
             v = np.empty((len(pending), 3))
             ok = np.ones(len(pending), bool)
@@ -279,7 +295,7 @@ def draw(sp2: dict, model: str, sex: np.ndarray, age: np.ndarray, bw: np.ndarray
     cols = {f"latent_e1rm_{l}_kg": np.round(val[:, j], 1) for j, l in enumerate(LIFTS)}
     cols.update(flags)
     rr = np.concatenate(rej_rows) if rej_rows else np.array([], int)
-    meta = {"model": model, "lambda": lam, "age_scenario": age_scen, "rejections": rej_total,
+    meta = {"model": model, "lambda": lam, "age_scenario": age_scen, "rho_body": rho, "rejections": rej_total,
             "rejection_rate_per_person": rej_total / n if n else float("nan"),
             "rejection_rate_per_proposal": rej_total / (n + rej_total) if n else float("nan"),
             "rejections_by_lift_component": rej_by_lift, "rejected_person_index": rr}
@@ -287,10 +303,10 @@ def draw(sp2: dict, model: str, sex: np.ndarray, age: np.ndarray, bw: np.ndarray
 
 
 def add_strength_v2(pop: pd.DataFrame, sp2: dict, seed, model: str = "Q_T1", lam: float = 0.75,
-                    age_scen: str = "AGE_NEAREST") -> tuple[pd.DataFrame, dict]:
+                    age_scen: str = "AGE_NEAREST", rho: float = 0.0, body_score: np.ndarray | None = None) -> tuple[pd.DataFrame, dict]:
     rng = np.random.default_rng(seed)
     cols, meta = draw(sp2, model, pop.sex.to_numpy(int), pop.age.to_numpy(float), pop.HE_wt.to_numpy(float),
-                      rng, lam, age_scen)
+                      rng, lam, age_scen, body_score=body_score, rho=rho)
     out = pop.copy()
     for k, v in cols.items():
         out[k] = v
@@ -299,7 +315,7 @@ def add_strength_v2(pop: pd.DataFrame, sp2: dict, seed, model: str = "Q_T1", lam
         out[f"measurement_available_{l}"] = pd.array([pd.NA] * len(out), dtype="boolean")
         out[f"observed_e1rm_{l}_kg"] = np.nan
     out["strength_source"] = "GymStreak b5 (app users, Epley 1-10 reps) + OpenPowerlifting rank copula"
-    out["strength_assumption_id"] = f"{model}|{age_scen}|lambda={lam}"
+    out["strength_assumption_id"] = f"{model}|{age_scen}|lambda={lam}" + (f"|body_rho={rho}" if rho else "")
     meta = {k: v for k, v in meta.items() if k != "rejected_person_index"}
     meta["participation"] = ("unknown: no source with a defined denominator for Korean adults; fields are null, "
                              "observed e1RM is null (never 0)")

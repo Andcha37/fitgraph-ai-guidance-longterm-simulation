@@ -31,9 +31,24 @@ import population_generator as pg  # noqa: E402
 import smm_model as smm  # noqa: E402
 import strength_model_v2 as s2  # noqa: E402
 
-GEN2_VERSION = "0.2.0"
+GEN2_VERSION = "0.3.0"  # FG-P2-003-2: provisional SMM, strength dependence and caffeine scenarios
 DEFAULT_SCENARIO = {"strength_model": "Q_T1", "lambda": 0.75, "age_scenario": "AGE_NEAREST",
-                    "pbf_source": "primary_2022_wt_bia", "hw_source": "pooled_2022_2024", "with_nutrition": True}
+                    "pbf_source": "primary_2022_wt_bia", "hw_source": "pooled_2022_2024", "with_nutrition": True,
+                    "strength_dependence": "athlete", "smm_scenario": "P0", "caffeine_scenario": None}
+DEPENDENCE = {"athlete": 0.0, "body_rho_0.2": 0.2, "body_rho_0.4": 0.4}
+
+
+def body_score(pop: pd.DataFrame, params: dict, pbf_source: str = "primary_2022_wt_bia") -> np.ndarray:
+    """Normal score of the lean-mass residual given sex, age, height and weight: A = -(PBF - PBF_hat)/resid_sd."""
+    p = params["params"] if "params" in params else params
+    A = np.empty(len(pop))
+    for s in (1, 2):
+        m = (pop.sex == s).to_numpy()
+        f = p["pbf"][pbf_source][str(s)]
+        c = f["coef"]
+        hat = c["const"] + sum(c[k] * pop.loc[m, {"age": "age", "HE_ht": "HE_ht", "HE_wt": "HE_wt"}[k]].to_numpy(float) for k in f["x"])
+        A[m] = -(pop.loc[m, "BIA_PBF"].to_numpy(float) - hat) / f["resid_sd"]
+    return A
 BASE_COLS = ["pid", "sex", "age", "age10", "HE_ht", "HE_wt", "BIA_PBF", "FM", "FFM", "ALM", "BE5_1", "rt_days_label", "SLP_WEEK"]
 
 
@@ -63,8 +78,11 @@ def generate_population_v2(params: dict, strength_params: dict | None, caffeine_
             "rng_streams": "SeedSequence(seed).spawn(4): base, strength, caffeine, smm", "base": base_meta, "modules": {}}
 
     if strength_params:
-        pop, m = s2.add_strength_v2(pop, strength_params, ss_str, sc["strength_model"], sc["lambda"], sc["age_scenario"])
-        prov["modules"]["strength"] = {**m, "version": s2.SM2_VERSION}
+        rho = DEPENDENCE[sc["strength_dependence"]]
+        A = body_score(pop, params, sc["pbf_source"]) if rho else None
+        pop, m = s2.add_strength_v2(pop, strength_params, ss_str, sc["strength_model"], sc["lambda"], sc["age_scenario"], rho=rho, body_score=A)
+        prov["modules"]["strength"] = {**m, "version": s2.SM2_VERSION, "dependence": sc["strength_dependence"],
+                                       "dependence_status": "default (athlete copula)" if not rho else "SENSITIVITY: assumed body-strength correlation, not a Korean estimate"}
     else:
         for l in s2.LIFTS:
             pop[f"latent_e1rm_{l}_kg"] = np.nan
@@ -87,8 +105,11 @@ def generate_population_v2(params: dict, strength_params: dict | None, caffeine_
         pop["caf_missing_reason"] = "no caffeine parameters (researcher run pending)"
         prov["modules"]["caffeine"] = {"status": "NOT_GENERATED"}
 
-    pop, m = smm.add_smm(pop, smm_params, ss_smm)
+    ss_smm_ver, ss_smm_prov = ss_smm.spawn(2)
+    pop, m = smm.add_smm(pop, smm_params, ss_smm_ver)
     prov["modules"]["smm"] = m
+    pop, m2 = smm.add_smm_provisional(pop, sc["smm_scenario"], ss_smm_prov)
+    prov["modules"]["smm_provisional"] = m2
     return pop, prov
 
 
@@ -124,7 +145,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--params", type=Path)
     ap.add_argument("--strength", type=Path)
-    ap.add_argument("--caffeine", type=Path, help="caffeine_validation_v2.json (uses scenarios.BREWED.params)")
+    ap.add_argument("--caffeine", type=Path, help="caffeine validation JSON with scenarios.<label>.params")
+    ap.add_argument("--caffeine-scenario", default="BREWED", help="scenario label inside the caffeine JSON (e.g. BREWED, UNIT_UNKNOWN, DOMESTIC_BREWED)")
+    ap.add_argument("--smm-scenario", default="P0", choices=["none", *smm.SMM_SCENARIOS])
+    ap.add_argument("--strength-dependence", default="athlete", choices=list(DEPENDENCE))
     ap.add_argument("--smm", type=Path)
     ap.add_argument("--n", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=20261130)
@@ -140,9 +164,16 @@ def main(argv=None) -> int:
         sp = json.loads(a.strength.read_text(encoding="utf-8")) if a.strength else None
         cp = None
         if a.caffeine and a.caffeine.exists():
-            cp = json.loads(a.caffeine.read_text(encoding="utf-8"))["scenarios"]["BREWED"].get("params")
+            scs = json.loads(a.caffeine.read_text(encoding="utf-8"))["scenarios"]
+            if a.caffeine_scenario not in scs:
+                raise SystemExit(f"caffeine scenario {a.caffeine_scenario!r} not in {sorted(scs)}")
+            cp = scs[a.caffeine_scenario].get("params")
+            if cp is None:
+                raise SystemExit(f"caffeine scenario {a.caffeine_scenario!r} has no fitted params")
         sm_p = json.loads(a.smm.read_text(encoding="utf-8")) if a.smm else None
-    pop, prov = generate_population_v2(params, sp, cp, sm_p, a.n, a.seed, json.loads(a.scenario))
+    scen = {"smm_scenario": a.smm_scenario, "strength_dependence": a.strength_dependence,
+            "caffeine_scenario": a.caffeine_scenario if cp else None, **json.loads(a.scenario)}
+    pop, prov = generate_population_v2(params, sp, cp, sm_p, a.n, a.seed, scen)
     prov["inputs_sha256"] = {k: _sha(v) for k, v in (("params", a.params), ("strength", a.strength), ("caffeine", a.caffeine), ("smm", a.smm))}
     prov["synthetic_demo"] = bool(a.demo)
     a.out.parent.mkdir(parents=True, exist_ok=True)

@@ -134,3 +134,115 @@ if __name__ == "__main__":
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(status_report(), ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Wrote {p}")
+
+
+# ====================================================================== FG-P2-003-2: provisional SMM
+SMM_PROV_VERSION = "0.2.0"
+EQUATIONS = {
+    # Kim et al. 2002 AJCN 76:378 Table 2, as transcribed by the researcher (ChatGPT review); the primary text
+    # could not be opened by Claude (HTTP 403), so the transcription is not independently verified.
+    "KIM2002_M1": {"coef": {"const": -1.01, "alst": 1.19}, "see_kg": 1.63, "input": "DXA ALST (kg)",
+                   "status": "researcher_provided_not_verified_by_claude"},
+    "KIM2002_M2": {"coef": {"const": 0.35, "alst": 1.17, "age": -0.02}, "see_kg": 1.58, "input": "DXA ALST (kg)",
+                   "status": "researcher_provided_not_verified_by_claude"},
+    "KIM2002_M3": {"coef": {"const": 0.97, "alst": 1.13, "age": -0.02, "sex": 0.61}, "see_kg": 1.58, "input": "DXA ALST (kg)",
+                   "sex_coding": {"1": 1, "2": 0}, "bmi_max": 35.0, "status": "researcher_provided_not_verified_by_claude"},
+    # McCarthy et al. 2023 Sci Rep 13:2590 Table 3 final model (n=475, Caucasian, Hologic); RMSE 1.74 belongs to the
+    # development model and is NOT an SEE. Verified from the open text. Comparison of means only.
+    "MCCARTHY2023": {"coef": {"const": -0.63, "alst": 1.12}, "see_kg": None, "input": "DXA ALM (kg)", "status": "verified_open_text"},
+    # Kim 2004 (IMAT-free SM) as tabulated in McCarthy 2023 Table 4. Comparison of means only.
+    "KIM2004_AGE": {"coef": {"const": -0.14, "alst": 1.18, "age": -0.03}, "see_kg": None, "input": "DXA ALM (kg)",
+                    "status": "secondary_table_McCarthy2023"},
+}
+# KNHANES 2024 (Yoo et al. 2026 JKMS 41:e256): mean ASM InBody 970 vs Lunar Prodigy, text values.
+LINK_D = {(50, 54): 23.77 - 23.10, (55, 59): 23.41 - 22.64}
+LINK_D_POOLED = sum(LINK_D.values()) / len(LINK_D)
+SMM_SCENARIOS = ("P0", "P1", "P1_EXT")
+
+
+def eq_predict(name: str, x_kg, age, sex) -> np.ndarray:
+    e = EQUATIONS[name]
+    x = np.asarray(x_kg, float)
+    if not np.all(np.isfinite(x)) or np.any(x < 0):
+        raise ValueError("ALST/ALM must be finite and non-negative (kg)")
+    c = e["coef"]
+    out = c["const"] + c["alst"] * x + c.get("age", 0.0) * np.asarray(age, float)
+    if "sex" in c:
+        s = np.asarray(sex)
+        if not np.isin(s, [1, 2]).all():
+            raise ValueError("sex must be 1 (male) or 2 (female)")
+        out = out + c["sex"] * np.where(s == 1, 1.0, 0.0)
+    return out
+
+
+def link_alst(alm, age, scenario: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Returns (ALST input, link applied flag, link extrapolated flag)."""
+    alm, age = np.asarray(alm, float), np.asarray(age, float)
+    if scenario == "P0":
+        return alm.copy(), np.zeros(len(alm), bool), np.zeros(len(alm), bool)
+    d = np.zeros(len(alm))
+    inband = np.zeros(len(alm), bool)
+    for (lo, hi), v in LINK_D.items():
+        m = (age >= lo) & (age <= hi)
+        d[m], inband[m] = v, True
+    if scenario == "P1":
+        return alm - d, inband, np.zeros(len(alm), bool)
+    if scenario == "P1_EXT":
+        return alm - LINK_D_POOLED, np.ones(len(alm), bool), ~inband
+    raise ValueError(scenario)
+
+
+def add_smm_provisional(pop: pd.DataFrame, scenario: str, seed, equation: str = "KIM2002_M3",
+                        max_draws: int = MAX_DRAWS) -> tuple[pd.DataFrame, dict]:
+    """Provisional whole-body SMM. Verified columns (SMM_kg, SMM_pct) are NOT touched."""
+    out = pop.copy()
+    if scenario == "none":
+        out["SMM_est_provisional_kg"] = np.nan
+        out["SMM_pct_provisional"] = np.nan
+        out["smm_scenario"] = "none"
+        return out, {"status": "NOT_GENERATED"}
+    eq = EQUATIONS[equation]
+    rng = np.random.default_rng(seed)
+    n = len(out)
+    alst, applied, extrap = link_alst(out.ALM.to_numpy(float), out.age.to_numpy(float), scenario)
+    if np.any(alst <= 0):
+        raise ValueError("link produced non-positive ALST")
+    mean = eq_predict(equation, alst, out.age.to_numpy(float), out.sex.to_numpy())
+    ffm = out.FFM.to_numpy(float)
+    smm = np.full(n, np.nan)
+    pending = np.arange(n)
+    tries = np.zeros(n, int)
+    redraws = 0
+    causes = {"le_zero": 0, "gt_ffm": 0}
+    sd = eq["see_kg"] or 0.0
+    while len(pending):
+        tries[pending] += 1
+        if tries[pending].max() > max_draws:
+            raise RuntimeError(f"SMM redraw cap {max_draws} reached for {int((tries > max_draws).sum())} people")
+        v = mean[pending] + rng.normal(0, sd, len(pending))
+        ok = (v > 0) & (v <= ffm[pending])
+        causes["le_zero"] += int((v <= 0).sum())
+        causes["gt_ffm"] += int((v > ffm[pending]).sum())
+        smm[pending[ok]] = v[ok]
+        redraws += int((~ok).sum())
+        pending = pending[~ok]
+    w = out.HE_wt.to_numpy(float)
+    bmi = w / (out.HE_ht.to_numpy(float) / 100) ** 2
+    out["SMM_est_provisional_kg"] = np.round(smm, 2)
+    out["SMM_pct_provisional"] = np.round(100 * smm / w, 2)
+    out["smm_scenario"] = scenario
+    out["smm_equation"] = equation
+    out["smm_source"] = "Kim2002 Table 2 (researcher-provided transcription)" if equation.startswith("KIM2002") else equation
+    out["smm_link"] = {"P0": "identity_assumption", "P1": "KNHANES2024_InBody970_minus_LunarProdigy_mean_by_age_50_59",
+                       "P1_EXT": "pooled_mean_offset_0.72kg_all_ages"}[scenario]
+    out["smm_validation"] = "UNVALIDATED_TRANSFER"
+    out["smm_link_applied"] = applied
+    out["smm_link_extrapolated"] = extrap
+    out["smm_bmi_out_of_range"] = bmi >= eq.get("bmi_max", 35.0)
+    meta = {"status": "PROVISIONAL", "version": SMM_PROV_VERSION, "scenario": scenario, "equation": equation,
+            "equation_status": eq["status"], "residual": f"N(0, {sd}^2) borrowed from the article SEE (assumption)",
+            "redraws": redraws, "redraw_rate_per_person": redraws / n if n else float("nan"), "redraw_causes": causes,
+            "link_sigma": "UNDETERMINED (no SD / limits of agreement reported)",
+            "bmi_out_of_range": int(out.smm_bmi_out_of_range.sum()), "link_extrapolated": int(extrap.sum()),
+            "note": "Provisional estimate; not an MRI-validated value; no Korean representativeness claim."}
+    return out, meta

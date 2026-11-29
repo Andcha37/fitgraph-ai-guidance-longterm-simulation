@@ -416,25 +416,42 @@ def _p(n, x):
     return x if n >= 30 else SUP
 
 
-def run(person: pd.DataFrame, rc: pd.DataFrame, content: pd.DataFrame, screened: pd.DataFrame,
+def run(person: pd.DataFrame, rc: pd.DataFrame, content, screened: pd.DataFrame,
         min_cell: int = 30, seed: int = 20261129) -> dict:
     """person: year, ID, age, sex, BE5_1, wt_tot, HE_wt, psu. rc: year, ID, N_FCODE, NF_INTK, N_MEAL_T."""
     person = person.copy()
     person["year"] = person["year"].astype(str)
     pop = person[person.age.between(18, 64) & person.sex.isin([1, 2]) & person.BE5_1.isin([2, 3, 4, 5, 6]) & (person.wt_tot > 0)]
-    res: dict = {"version": CAF2_VERSION, "content_table": {"rows": int(len(content)), "by_match_type": content.match_type.value_counts().to_dict()},
-                 "scenarios": {}}
-    for scen in ("BREWED", "UNIT_UNKNOWN"):
-        rec = record_content(rc, content, screened, scen)
-        rec = rec.merge(pop[["year", "ID"]], on=["year", "ID"], how="inner")
-        pdy = person_day(rec)
-        D = pop.merge(pdy, left_on=["year", "ID"], right_index=True, how="inner")
-        res["scenarios"][scen] = scenario_summary(D, rec, pdy.attrs["events"], min_cell, seed, scen == "BREWED")
+    tables = content if isinstance(content, dict) else {"": content}
+    res: dict = {"version": CAF2_VERSION, "content_tables": {k or "default": {"rows": int(len(v)), "by_match_type": v.match_type.value_counts().to_dict()}
+                                                             for k, v in tables.items()}, "scenarios": {}}
+    for label, tab in tables.items():
+        for scen in ("BREWED", "UNIT_UNKNOWN"):
+            key = f"{label}_{scen}" if label else scen
+            rec = record_content(rc, tab, screened, scen)
+            rec = rec.merge(pop[["year", "ID", "wt_tot"]], on=["year", "ID"], how="inner")
+            pdy = person_day(rec)
+            D = pop.merge(pdy, left_on=["year", "ID"], right_index=True, how="inner")
+            res["scenarios"][key] = scenario_summary(D, rec, pdy.attrs["events"], min_cell, seed, scen == "BREWED")
+            res["scenarios"][key]["by_match_type"] = match_type_contribution(rec)
     res["population_with_recall"] = {y: int((pop.year == y).sum()) for y in YEARS}
     res["note"] = ("Single-day 24-h recall; C_known = partial estimate under the current content mapping; "
                    "name_screened records are assumed 0 (CAF_NAME_SCREEN). Dietary caffeine only: supplements and "
                    "medicines are not captured.")
     return res
+
+
+def match_type_contribution(rec: pd.DataFrame) -> dict:
+    """Weighted share of candidate records and of caffeine (mg) by match_type (person weights)."""
+    c = rec[rec.candidate]
+    w = c["wt_tot"] if "wt_tot" in c else pd.Series(1.0, index=c.index)
+    out = {}
+    tot_w, tot_mg = float(w.sum()), float((c.mg * w).sum())
+    for mt, g in c.groupby("match_type"):
+        ww = w.loc[g.index]
+        out[mt] = {"weighted_record_share": float(ww.sum() / tot_w) if tot_w else None,
+                   "caffeine_share": float((g.mg * ww).sum() / tot_mg) if tot_mg else None}
+    return out
 
 
 def coverage(rec: pd.DataFrame) -> dict:
@@ -647,9 +664,13 @@ def main(argv=None) -> int:
     b.add_argument("--fdc-zip", type=Path, required=True)
     b.add_argument("--out", type=Path, default=Path("local/caffeine_content_v2.csv"))
     b.add_argument("--screen-out", type=Path, default=Path("local/caffeine_name_screen_v2.csv"))
+    bb = sub.add_parser("build-v2b", help="domestic-evidence variants of the v2 table (FG-P2-003-2)")
+    bb.add_argument("--v2", type=Path, default=Path("local/caffeine_content_v2.csv"))
+    bb.add_argument("--outdir", type=Path, default=Path("local"))
     r = sub.add_parser("run")
     r.add_argument("--data-dir", type=Path, required=True)
     r.add_argument("--content", type=Path, default=Path("local/caffeine_content_v2.csv"))
+    r.add_argument("--content-set", nargs="*", default=None, help="LABEL=path pairs; overrides --content (FG-P2-003-2)")
     r.add_argument("--screen", type=Path, default=Path("local/caffeine_name_screen_v2.csv"))
     r.add_argument("--out", type=Path, default=Path("results/v003_1/caffeine_validation_v2.json"))
     a = ap.parse_args(argv)
@@ -664,14 +685,28 @@ def main(argv=None) -> int:
         s.to_csv(a.screen_out, index=False, encoding="utf-8-sig")
         print(t.groupby("year").match_type.value_counts().to_dict(), f"screened={len(s)} -> {a.out}, {a.screen_out}")
         return 0
+    if a.cmd == "build-v2b":
+        v2 = pd.read_csv(a.v2, dtype={"code": str, "year": str}, encoding="utf-8-sig")
+        for lv in ("mid", "low", "high"):
+            t = apply_domestic(v2, level=lv)
+            f = a.outdir / f"caffeine_content_v2b_{lv}.csv"
+            t.to_csv(f, index=False, encoding="utf-8-sig")
+            print(lv, t.groupby("year").match_type.value_counts().to_dict(), "->", f)
+        return 0
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import fitgraph_knhanes_audit as au
     import fitgraph_knhanes_caffeine as c1
     au.assert_outside_repo(a.data_dir)
-    content = pd.read_csv(a.content, dtype={"code": str, "year": str}, encoding="utf-8-sig")
-    errs = validate_v2(content)
-    if errs:
-        raise SystemExit(f"content v2 invalid: {errs}")
+    paths = dict(x.split("=", 1) for x in a.content_set) if a.content_set else {"": str(a.content)}
+    content = {}
+    for lab, pth in paths.items():
+        t = pd.read_csv(pth, dtype={"code": str, "year": str}, encoding="utf-8-sig")
+        errs = validate_v2(t)
+        if errs:
+            raise SystemExit(f"content {lab} invalid: {errs}")
+        content[lab] = t
+    if list(content) == [""]:
+        content = content[""]
     screened = pd.read_csv(a.screen, dtype={"code": str, "year": str}, encoding="utf-8-sig")
     P, R = [], []
     for y in YEARS:
@@ -690,6 +725,79 @@ def main(argv=None) -> int:
     a.out.write_text(json.dumps(res, ensure_ascii=False, indent=2, default=float), encoding="utf-8")
     print(f"Wrote aggregate caffeine v2 report to {a.out}")
     return 0
+
+
+
+# ====================================================================== FG-P2-003-2: domestic evidence (v2b)
+def per_serving_to_100g(mg_per_serving: float, serving_g: float | None, serving_unit: str = "g",
+                        density_g_per_ml: float | None = None) -> float:
+    """mg per 100 g from a per-serving value. Refuses to convert without a confirmed serving weight in g,
+    and refuses mL servings without a density (FG-P2-003-2 K1)."""
+    if serving_g is None or not np.isfinite(serving_g) or serving_g <= 0:
+        raise ValueError("serving weight in g not confirmed; no conversion")
+    if serving_unit.lower() == "ml":
+        if density_g_per_ml is None:
+            raise ValueError("mL serving without density; no conversion")
+        serving_g = serving_g * density_g_per_ml
+    elif serving_unit.lower() != "g":
+        raise ValueError(f"unknown serving unit {serving_unit}")
+    return 100.0 * mg_per_serving / serving_g
+
+
+# Rows whose domestic source, basis and unit were confirmed (2026-11-29).
+DOMESTIC_ROWS = [
+    {"code": "15087", "name_must_contain": "아메리카노", "caffeine_mg_per_100g": 42.5, "match_type": "domestic_category",
+     "source_id": "MFDS K-FIND D220-748080000-0075 커피_아메리카노 핫(HOT) (카페띠아모); 42.50 mg/100 g; 생성 2025-01-02, 기준 2026-09-29",
+     "source_url": "https://various.foodsafetykorea.go.kr/nutrient/general/food/detail.do?searchFoodCd=D220-748080000-0075&searchMonthCd=AVG&searchRegionCd=ZZ",
+     "source_date": "2026-09-29", "confidence": "medium (one domestic cafe product used for a generic code)",
+     "reviewer_note": "Domestic single-product value applied to the generic americano code; replaces USDA brewed coffee 40 mg/100 g"},
+]
+# Regular sweetened coffee-mix sticks. KCA regular coffee-mix range 41.9-53.8 mg/stick (researcher-provided; Claude could
+# not open the KCA page). Serving weight: the 24RC record median for 27018 (맥심모카골드커피믹스) and 15122 is exactly 12.0 g in
+# 2022-2024 (aggregate code_frequency), i.e. one powder stick is recorded; 12 g per stick is therefore the conversion basis.
+STICK_G = 12.0
+MIX_REGEX = r"^커피믹스,(?!.*(?:디카페인|카푸치노|아이스커피믹스 블랙|부드러운블랙|스위트아메리카노|카페라떼|라떼)).*|^커피, 커피가루, 설탕, 크림, 인스턴트$"
+MIX_LOW = per_serving_to_100g(41.9, STICK_G)
+MIX_HIGH = per_serving_to_100g(53.8, STICK_G)
+MIX_ROW = {"name_regex": MIX_REGEX, "match_type": "domestic_category", "low": MIX_LOW, "high": MIX_HIGH,
+           "source_id": "KCA coffee-mix product test, regular mix 41.9-53.8 mg/stick (researcher-provided, not opened by Claude); "
+                        "12 g/stick from the 24RC record median",
+           "source_url": "https://www.kca.go.kr/", "source_date": None,
+           "confidence": "low-medium (range; value = range-centre assumption unless level=low/high)",
+           "reviewer_note": "Sweetened regular coffee-mix stick; mg/stick / 12 g x 100"}
+
+
+# Comparison-only domestic figures (not opened by Claude; never converted to mg/100 g).
+KCA_COMPARISON = {"americano_mg_per_cup_mean": 125, "cold_brew_mg_per_cup_mean": 212,
+                  "coffee_mix_regular_mg_per_stick": [41.9, 53.8], "coffee_mix_latte_mg_per_stick": [25.0, 47.3],
+                  "status": "researcher-provided (KCA product tests); serving size and test date not confirmed by Claude; comparison only"}
+
+
+def apply_domestic(table: pd.DataFrame, rows: list[dict] | None = None, level: str = "mid", with_mix: bool = True) -> pd.DataFrame:
+    """Return a v2b table: domestic rows override matching codes in every year; unmatched rows unchanged.
+    level picks the coffee-mix value: 'mid' (range-centre assumption), 'low' or 'high'."""
+    t = table.copy()
+    t["code"] = t["code"].astype(str).str.zfill(5)
+    t = t.astype({"low": object, "high": object, "source_date": object})
+    for r in rows if rows is not None else DOMESTIC_ROWS:
+        m = (t.code == r["code"]) & t.name.astype(str).str.contains(r["name_must_contain"])
+        if not m.any():
+            continue
+        for k in ("caffeine_mg_per_100g", "match_type", "source_id", "source_url", "source_date", "confidence", "reviewer_note"):
+            t.loc[m, k] = r[k]
+        t.loc[m, ["low", "high"]] = None
+    if with_mix and rows is None:
+        m = t.name.astype(str).str.contains(MIX_REGEX, regex=True)
+        val = {"mid": (MIX_LOW + MIX_HIGH) / 2, "low": MIX_LOW, "high": MIX_HIGH}[level]
+        for k in ("match_type", "source_id", "source_url", "source_date", "confidence"):
+            t.loc[m, k] = MIX_ROW[k]
+        t.loc[m, "caffeine_mg_per_100g"] = val
+        t.loc[m, "low"], t.loc[m, "high"] = MIX_LOW, MIX_HIGH
+        t.loc[m, "reviewer_note"] = MIX_ROW["reviewer_note"] + f"; level={level}"
+    errs = validate_v2(t)
+    if errs:
+        raise ValueError(f"v2b invalid: {errs}")
+    return t
 
 
 if __name__ == "__main__":

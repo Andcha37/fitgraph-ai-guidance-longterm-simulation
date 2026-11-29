@@ -70,3 +70,20 @@ Rule: ALM and FFM are not substituted for whole-body SMM. SMM stays **undetermin
 | Kim et al. 2002 AJCN 76:378 | Only the abstract was accessible (Europe PMC: not open access). Abstract: MRI reference; BMI < 35; development n=321, validation n=93; model 1 (ALST) R²=0.96, SEE=1.63 kg; models 2–3 SEE=1.58 kg | **BLOCKED**: the coefficients need the primary full text (researcher library access) |
 | Kim 2004 (IMAT-free SMM), 2023 MRI–DXA cross-validation (Sci Rep 2023, s41598-023-29827-y; open access) | Not yet read in full | Pending |
 | KNHANES 2024 DXA (separate DB, age 40+) | Not obtained | **BLOCKED**: researcher download and terms check |
+
+---
+
+## 5. FG-P2-003-2 updates (2026-11-29)
+
+| Source | Use | Status |
+|---|---|---|
+| Kim 2002 AJCN Table 2. M1 1.19·ALST−1.01 (SEE 1.63); M2 1.17·ALST−0.02·age+0.35 (SEE 1.58); M3 1.13·ALST−0.02·age+0.61·sex+0.97 (SEE 1.58); male=1 | M3 is the main provisional SMM equation | Coefficients provided by the researcher. Claude got HTTP 403 again on ajcn.nutrition.org and ScienceDirect, so the transcription is **not independently verified**. The abstract agrees on n, BMI<35 and SEE |
+| McCarthy 2023 Sci Rep 13:2590 (PMC9929067) | Comparison: SM = 1.12·ALM−0.63 (final, n=475; dev RMSE 1.74, R² 0.93); Caucasian, Hologic | Verified from the open text |
+| Kim 2004 as printed in McCarthy 2023 Table 4 | Comparison: SM = 1.18·ALM−0.03·age−0.14 (IMAT-free SM) | Secondary table |
+| Yoo 2026 JKMS 41:e256 (KNHANES 2024, ≥50 y, InBody 970 vs Lunar Prodigy) | P1 offsets from mean ASM, BIA−DXA: 50–54: 23.77−23.10 = 0.67 kg; 55–59: 23.41−22.64 = 0.77 kg | Verified. No sex split, SD or limits of agreement. 60–64 is not given; the 70–74 sentence is inconsistent and not used |
+| Ha 2024 J Bone Metab (PMC11416876) | Not used | Its equations are on z-scores |
+| PMC9323664 | Not used | Not accessible |
+| K-FIND D220-748080000-0075 (americano HOT, Caffe Tiamo) | 42.50 mg/100 g mapped to code 15087 (domestic_category) | Verified on the K-FIND page |
+| KCA coffee-mix test (regular 41.9–53.8 mg/stick) | Coffee-mix codes: 349–448 mg/100 g (12 g/stick from the 24RC record median); mid 399 = range-centre assumption; low/high scenarios | KCA page not opened by Claude (script-rendered); the values are researcher-provided |
+| KCA americano 125 mg/cup, cold brew 212 mg/cup, latte mix 25.0–47.3 mg/stick | Comparison only | No confirmed serving weight, so not converted |
+| MFDS 통합식품영양성분정보 CSV (data.go.kr; downloaded by the researcher) | Checked: no caffeine column | Not used |
