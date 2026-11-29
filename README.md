@@ -12,7 +12,9 @@ This repository is separate from the FitGraph service repository on purpose: thi
 | Task | Scope | Status |
 |---|---|---|
 | FG-P2-001 | Korean resistance-training population: KNHANES 2022–2024 aggregate audit | Done; conditionally reviewed |
-| FG-P2-002 | Joint distribution model, unobserved-variable research, baseline virtual-population generator and validation | In progress |
+| FG-P2-002 | Joint distribution model, unobserved-variable research, baseline virtual-population generator and validation | Conditionally reviewed |
+| FG-P2-003 | Bench/squat/deadlift e1RM model, KNHANES grip, caffeine pipeline, validation reporting | Partly done; conditionally reviewed |
+| FG-P2-003-1 | Strength model v2 (quantile interpolation, rank copula), caffeine v2, SMM (blocked), integrated generator | Submitted for review (researcher runs for caffeine and population additions pending) |
 
 Population: Korean adults aged 18–64, both sexes, who did resistance training on ≥1 day in the past week (KNHANES `BE5_1` ∈ {2..6}).
 
@@ -23,8 +25,16 @@ Population: Korean adults aged 18–64, both sexes, who did resistance training 
 | `src/fitgraph_knhanes_model_fit.py` | Aggregate-only fit of the conditional population model's parameters |
 | `src/population_generator.py` | Seeded virtual-population generator. It reads fitted parameters only, never raw data |
 | `src/validate_population.py` | Validation against the pre-specified criteria |
+| `src/strength_model.py`, `src/strength_report.py` | FG-P2-003 strength model (L0), kept unchanged for reproduction |
+| `src/strength_model_v2.py`, `src/strength_report_v2.py` | Strength v2: Q / L1 / L0 marginals, age scenarios, rank normal-score Gaussian copula, capped rejection, participation fields (null) |
+| `src/caffeine_v2.py` | Caffeine content table v2 (build), KNHANES 24RC day-level aggregates and distribution selection/holdout (run, researcher), day-level draws |
+| `src/smm_model.py` | Whole-body SMM path; BLOCKED until the primary-text equation and the BIA→DXA link are verified |
+| `src/fitgraph_knhanes_popfit_v2.py` | Researcher-run: training-frequency multinomial logistic and bodyweight-tail comparison |
+| `src/generate_population_v2.py` | Integrated generator (base → strength → caffeine → SMM) with per-module RNG streams and provenance |
+| `src/dashboard_003_1.py` | Local HTML dashboard |
 | `config/knhanes_variables.json` | Variables, weights and pooling rules, with citations to the official 이용지침서 |
 | `docs/validation_criteria.md` | Validation criteria, written before any results were seen |
+| `docs/strength_validation_criteria.md`, `docs/validation_003_1.md` | Pre-specified criteria for FG-P2-003 and FG-P2-003-1 |
 | `tests/` | Unit tests on **synthetic random data only** |
 
 ## Data handling rules
@@ -39,6 +49,19 @@ python src/fitgraph_knhanes_audit.py --data-dir <KNHANES_DIR> --years 2022 2023 
 python src/fitgraph_knhanes_model_fit.py --data-dir <KNHANES_DIR> --out results/knhanes_model_params.json
 python src/validate_population.py --params results/knhanes_model_params.json --audit results/knhanes_audit.json --out results/population_validation.json
 python src/population_generator.py --params results/knhanes_model_params.json --n 10000 --seed 20261129 --out results/virtual_population.csv
+```
+
+FG-P2-003-1 (public data steps run directly; KNHANES steps run by the researcher):
+```
+python src/strength_model_v2.py --gymstreak <EXT>/gymstreak/b5_strength_standards.csv --opl-zip <EXT>/openpowerlifting/openpowerlifting-latest.zip
+python src/strength_report_v2.py
+python src/caffeine_v2.py build --codebook-dir <KNHANES_GUIDE_DIR> --fdc-zip <EXT>/usda_fdc/FoodData_Central_sr_legacy_food_csv_2018-04.zip
+python src/caffeine_v2.py run --data-dir <KNHANES_DIR>
+python src/fitgraph_knhanes_popfit_v2.py --data-dir <KNHANES_DIR>
+python src/smm_model.py
+python src/generate_population_v2.py --params results/knhanes_model_params.json --strength results/v003_1/strength_params_v2.json --caffeine results/v003_1/caffeine_validation_v2.json --n 20000 --seed 20261130 --out results/v003_1/virtual_population_v2.csv
+python src/generate_population_v2.py --demo --n 200 --out results/v003_1/demo_population_v2.csv
+python src/dashboard_003_1.py
 ```
 
 ## Tests

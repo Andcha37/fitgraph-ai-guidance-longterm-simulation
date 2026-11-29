@@ -41,3 +41,32 @@ Rules carried into modelling:
 | KNHANES 2024 DXA (40+) | Separate DB; DXA ALST (DW_*_LN − BMC) could link InBody ALM to DXA ALST in 40–64 | Researcher decision |
 
 Rule: ALM and FFM are not substituted for whole-body SMM. SMM stays **undetermined** until an equation is verified from its primary text and its applicability (InBody ALM vs DXA ALST, Korean adults) is assessed.
+
+---
+
+## 4. FG-P2-003-1 updates (2026-11-29)
+
+### Strength: candidate sources checked in FG-P2-003-1 (A1)
+| Source | What was checked | Status / use |
+|---|---|---|
+| GymStreak b5 (CC BY 4.0) | Re-audited: 16 columns, 78 rows, no duplicate split × lift × sex × band, all quantile rows positive and strictly increasing (no ties), n_users per cell. The bodyweight-band cells (10 kg) are what Q interpolates | Main marginal source (Q model). Users appear in several lifts and splits, so cells are not independent samples. Values are app best-set e1RM observations, not the current 1RM |
+| GymStreak b3w (top exercises by group) | Share of users who logged bench press, by country and sex (e.g., overall 19.6%; squat and deadlift appear only in some top-25 lists) | **Not used** for participation. App-user share; Korea not a listed country; the denominator is app users with logged sets |
+| OpenPowerlifting 2026-11-28 | Raw SBD, all three lifts > 0, age 18–64, BW > 0. 858,515 entries; 42,565 entries carry the " #n" same-name disambiguation suffix; 10 names with conflicting sex excluded; first meet per lifter → 301,522 lifters (men 202,917, women 98,605). Rank normal-score residual correlation added | Dependence only (athletes). Not a population upper bound |
+| Strength Level (strengthlevel.com/data-licensing) | License page: deriving standards, ratios or rankings from its values is not permitted without a license; no public bulk data | **Not used** |
+| "Hardy Strength Report" | No downloadable dataset or license found | **Not used** (not obtainable) |
+| Korean measured studies | Candidates found: a Sogang University graduate thesis (untrained women in their 30s–40s, n=104, 1RM of bench/deadlift/squat among 7 lifts) and an Asian J Kinesiol article (male university students, n=35, three-lift 1RM prediction). Neither file nor data license has been obtained | **Pending.** The primary texts are needed to confirm the lifts, protocol and summary statistics. They can only serve as Korean comparison points (small, selected samples), not for fitting |
+| KNHANES grip | Unchanged | A Korean anchor only; never converted to e1RM |
+
+### Caffeine (B1)
+| Source | Checked | Status |
+|---|---|---|
+| MFDS K-FIND 식품영양성분 DB (various.foodsafetykorea.go.kr/nutrient) | Site reachable. 통합 DB (data.go.kr 15100070) column list has **no caffeine**. 15047698 (548 음식, XLSX) says "이용허락범위 제한 없음", but its column list wasn't visible. The K-FIND "식품영양성분 DB" Excel download (원재료, 가공식품, 음식) may include more nutrients, but it has to be downloaded to check | **Needs researcher approval to download.** No domestic value is used yet |
+| Korea Consumer Agency coffee test (news citation: americano 34 mg/100 mL, range 25–51) | Secondary news only; per-mL basis | Not used (mL basis without density, secondary source) |
+| USDA FDC SR Legacy (CC0) | v2 adds explicit rules for chocolate snacks, chocolate milk, iced-tea mixes, Mountain Dew, and herbal/grain infusions (zero by composition) | `foreign_category`, confidence low; researcher review pending |
+
+### SMM (C)
+| Source | Checked | Status |
+|---|---|---|
+| Kim et al. 2002 AJCN 76:378 | Only the abstract was accessible (Europe PMC: not open access). Abstract: MRI reference; BMI < 35; development n=321, validation n=93; model 1 (ALST) R²=0.96, SEE=1.63 kg; models 2–3 SEE=1.58 kg | **BLOCKED**: the coefficients need the primary full text (researcher library access) |
+| Kim 2004 (IMAT-free SMM), 2023 MRI–DXA cross-validation (Sci Rep 2023, s41598-023-29827-y; open access) | Not yet read in full | Pending |
+| KNHANES 2024 DXA (separate DB, age 40+) | Not obtained | **BLOCKED**: researcher download and terms check |

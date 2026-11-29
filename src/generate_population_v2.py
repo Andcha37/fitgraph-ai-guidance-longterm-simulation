@@ -1,0 +1,156 @@
+"""FitGraph research — FG-P2-003-1 Workstream D: integrated initial virtual-population generator.
+
+generate_population_v2(params, strength_params, caffeine_params, smm_params, n, seed, scenario_config)
+links: base population (population_generator.generate, unchanged) -> latent strength (strength_model_v2)
+-> one day of caffeine (caffeine_v2.caffeine_day) -> SMM (smm_model; blocked until validated).
+The order is a generation order, not a causal claim. Each module has its own RNG stream from
+numpy SeedSequence.spawn, so adding or changing a module never changes the base population or the
+other modules. Values the parameters don't provide are left null with a missing_reason; nothing is
+estimated on the fly. Outputs built from real-data parameters are LOCAL ONLY.
+
+Usage (local):
+  python src/generate_population_v2.py --params results/knhanes_model_params.json \
+      --strength results/v003_1/strength_params_v2.json --caffeine results/v003_1/caffeine_validation_v2.json \
+      --n 20000 --seed 20261130 --out results/v003_1/virtual_population_v2.csv
+  python src/generate_population_v2.py --demo --n 200 --out results/v003_1/demo_population_v2.csv   (synthetic fixture)
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import caffeine_v2 as c2  # noqa: E402
+import population_generator as pg  # noqa: E402
+import smm_model as smm  # noqa: E402
+import strength_model_v2 as s2  # noqa: E402
+
+GEN2_VERSION = "0.2.0"
+DEFAULT_SCENARIO = {"strength_model": "Q_T1", "lambda": 0.75, "age_scenario": "AGE_NEAREST",
+                    "pbf_source": "primary_2022_wt_bia", "hw_source": "pooled_2022_2024", "with_nutrition": True}
+BASE_COLS = ["pid", "sex", "age", "age10", "HE_ht", "HE_wt", "BIA_PBF", "FM", "FFM", "ALM", "BE5_1", "rt_days_label", "SLP_WEEK"]
+
+
+def _sha(path: Path | None) -> str | None:
+    if not path or not Path(path).exists():
+        return None
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _child_int(ss: np.random.SeedSequence) -> int:
+    return int(ss.generate_state(1, dtype=np.uint32)[0])
+
+
+def generate_population_v2(params: dict, strength_params: dict | None, caffeine_params: dict | None, smm_params: dict | None,
+                           n: int, seed: int, scenario_config: dict | None = None) -> tuple[pd.DataFrame, dict]:
+    sc = {**DEFAULT_SCENARIO, **(scenario_config or {})}
+    ss_base, ss_str, ss_caf, ss_smm = np.random.SeedSequence(seed).spawn(4)
+    pop, base_meta = pg.generate(params, n, _child_int(ss_base), sc["pbf_source"], sc["hw_source"], sc["with_nutrition"])
+    pop["pid"] = [f"v2-{seed}-{i:06d}" for i in range(n)]
+    if "N_EN_singleday" in pop:
+        pop["nutrition_scope"] = "single_day_draw (not usual intake)"
+    prov = {"generator": "generate_population_v2.py", "version": GEN2_VERSION, "seed": seed, "n": n, "scenario": sc,
+            "rng_streams": "SeedSequence(seed).spawn(4): base, strength, caffeine, smm", "base": base_meta, "modules": {}}
+
+    if strength_params:
+        pop, m = s2.add_strength_v2(pop, strength_params, ss_str, sc["strength_model"], sc["lambda"], sc["age_scenario"])
+        prov["modules"]["strength"] = {**m, "version": s2.SM2_VERSION}
+    else:
+        for l in s2.LIFTS:
+            pop[f"latent_e1rm_{l}_kg"] = np.nan
+        pop["strength_missing_reason"] = "no strength parameters"
+        prov["modules"]["strength"] = {"status": "NOT_GENERATED"}
+
+    if caffeine_params:
+        rng = np.random.default_rng(ss_caf)
+        days = [c2.caffeine_day(caffeine_params, int(s), int(a), rng) for s, a in zip(pop.sex, pop.age)]
+        pop["caf_day_status"] = [d["caf_status"] for d in days]
+        pop["caf_day_total_mg"] = [d["caf_total_mg"] for d in days]
+        pop["caf_day_events"] = [json.dumps(d["caf_events"]) if d["caf_events"] is not None else None for d in days]
+        pop["caf_missing_reason"] = [d["caf_missing_reason"] for d in days]
+        prov["modules"]["caffeine"] = {"status": "GENERATED", "family": caffeine_params.get("family"),
+                                       "scope": "one observed-day draw; not habitual intake; dietary caffeine only"}
+    else:
+        pop["caf_day_status"] = "unknown"
+        pop["caf_day_total_mg"] = np.nan
+        pop["caf_day_events"] = None
+        pop["caf_missing_reason"] = "no caffeine parameters (researcher run pending)"
+        prov["modules"]["caffeine"] = {"status": "NOT_GENERATED"}
+
+    pop, m = smm.add_smm(pop, smm_params, ss_smm)
+    prov["modules"]["smm"] = m
+    return pop, prov
+
+
+def demo_params() -> tuple[dict, dict, dict]:
+    """SYNTHETIC fixture (made-up numbers) so the pipeline runs without restricted data. Not a research result."""
+    a5 = [(18, 24), (25, 29), (30, 34), (35, 39), (40, 44), (45, 49), (50, 54), (55, 59), (60, 64)]
+    p = {"sex_age5": {"p": {f"{s}|{lo}-{hi}": 1 / 18 for s in (1, 2) for lo, hi in a5}},
+         "hw": {"pooled_2022_2024": {}}, "pbf": {"primary_2022_wt_bia": {}}, "alm": {}, "be5": {}, "sleep": {}, "nutrition": {}}
+    for s, (h, w) in ((1, (173, 74)), (2, (160, 58))):
+        for b in pg.AGE10:
+            p["hw"]["pooled_2022_2024"][f"{s}|{b}"] = {"mean": [h, float(np.log(w))], "cov": [[36, 0.4], [0.4, 0.025]]}
+            p["be5"][f"{s}|{b}"] = {"p": {"2": .2, "3": .2, "4": .2, "5": .2, "6": .2}}
+            p["sleep"][f"{s}|{b}"] = {"mean": 7.0, "sd": 1.0}
+        p["pbf"]["primary_2022_wt_bia"][str(s)] = {"x": ["age", "HE_ht", "HE_wt"], "coef": {"const": 20, "age": 0.1, "HE_ht": -0.1, "HE_wt": 0.3}, "resid_sd": 4}
+        p["alm"][str(s)] = {"x": ["age", "HE_ht", "BIA_FFM"], "coef": {"const": 0, "age": -0.01, "HE_ht": 0.0, "BIA_FFM": 0.42}, "resid_sd": 1}
+        p["nutrition"][str(s)] = {"logEN": {"x": ["age", "HE_wt"], "coef": {"const": 7.5, "age": 0, "HE_wt": 0.002}, "resid_sd": 0.4}}
+    cells = lambda f: [{"band": f"{lo}-{lo + 9} kg", "lo": lo, "hi": lo + 10, "mid": lo + 5, "n_users": 500,
+                        "logq": np.log(np.array([50, 62, 78, 94]) * f * (1 + (lo - 70) / 300)).tolist(), "l1_mu": float(np.log(62 * f)),
+                        "l1_sigma": 0.33, "l1_max_rel_err": 0.0} for lo in (50, 60, 70, 80, 90, 100)]
+    sp = {"marginals": {"lifts": {l: {s: {"bw_cells": cells(k * (1 if s == "1" else 0.55)),
+                                         "age_bands": [{"band": "18-34", "lo": 18, "hi": 34, "g": 0.0}, {"band": "35-54", "lo": 35, "hi": 54, "g": -0.02}],
+                                         "sex_logq": []} for s in ("1", "2")} for l, k in (("bench", 1.0), ("squat", 1.2), ("deadlift", 1.35))}},
+          "dependence": {"by_sex": {s: {"R_normal_score": [[1, .6, .55], [.6, 1, .75], [.55, .75, 1]]} for s in ("1", "2")}},
+          "l0": {"marginals": {"lifts": {}}}}
+    cp = {"family": "lognormal", "p_consumer": {f"{s}|{lo}-{hi}": 0.7 for s in (1, 2) for lo, hi in c2.AGE10},
+          "amount_model": {"1": {"family": "lognormal", "mu": 4.6, "sigma": 0.9}, "2": {"family": "lognormal", "mu": 4.4, "sigma": 0.9}},
+          "events": {"n_events_p": {"1": .5, "2": .35, "3": .15}, "event_hour_bin_p": {"06-09": .3, "09-12": .4, "12-15": .3},
+                     "mean_ordered_share": {"1": [1.0], "2": [.6, .4], "3": [.5, .3, .2]}}}
+    return p, sp, cp
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--params", type=Path)
+    ap.add_argument("--strength", type=Path)
+    ap.add_argument("--caffeine", type=Path, help="caffeine_validation_v2.json (uses scenarios.BREWED.params)")
+    ap.add_argument("--smm", type=Path)
+    ap.add_argument("--n", type=int, default=1000)
+    ap.add_argument("--seed", type=int, default=20261130)
+    ap.add_argument("--scenario", type=str, default="{}", help="JSON overrides of the scenario config")
+    ap.add_argument("--demo", action="store_true")
+    ap.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args(argv)
+    if a.demo:
+        params, sp, cp = demo_params()
+        sm_p = None
+    else:
+        params = json.loads(a.params.read_text(encoding="utf-8"))
+        sp = json.loads(a.strength.read_text(encoding="utf-8")) if a.strength else None
+        cp = None
+        if a.caffeine and a.caffeine.exists():
+            cp = json.loads(a.caffeine.read_text(encoding="utf-8"))["scenarios"]["BREWED"].get("params")
+        sm_p = json.loads(a.smm.read_text(encoding="utf-8")) if a.smm else None
+    pop, prov = generate_population_v2(params, sp, cp, sm_p, a.n, a.seed, json.loads(a.scenario))
+    prov["inputs_sha256"] = {k: _sha(v) for k, v in (("params", a.params), ("strength", a.strength), ("caffeine", a.caffeine), ("smm", a.smm))}
+    prov["synthetic_demo"] = bool(a.demo)
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    pop.to_csv(a.out, index=False, encoding="utf-8-sig")
+    a.out.with_suffix(".provenance.json").write_text(json.dumps(prov, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    print(f"Wrote {len(pop)} rows to {a.out} (+ provenance)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
