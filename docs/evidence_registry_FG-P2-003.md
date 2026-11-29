@@ -87,3 +87,22 @@ Rule: ALM and FFM are not substituted for whole-body SMM. SMM stays **undetermin
 | KCA coffee-mix test (regular 41.9–53.8 mg/stick) | Coffee-mix codes: 349–448 mg/100 g (12 g/stick from the 24RC record median); mid 399 = range-centre assumption; low/high scenarios | KCA page not opened by Claude (script-rendered); the values are researcher-provided |
 | KCA americano 125 mg/cup, cold brew 212 mg/cup, latte mix 25.0–47.3 mg/stick | Comparison only | No confirmed serving weight, so not converted |
 | MFDS 통합식품영양성분정보 CSV (data.go.kr; downloaded by the researcher) | Checked: no caffeine column | Not used |
+
+---
+
+## 6. FG-P2-003-3 — SMM and strength (A1)
+
+Abstracts were read on PubMed through the built-in browser on 2026-11-29. Direct fetches were blocked by a cookie or reCAPTCHA wall.
+
+| Source | Sample | Body-composition measure | Strength measure | Statistic | Usable as a body-mass-controlled SMM coefficient? |
+|---|---|---|---|---|---|
+| Brechue & Abe-type study, J Sports Med Phys Fitness 2013;53(4):409-14 (PMID 23828289) — ABSTRACT_ONLY | 20 elite male powerlifters (4 world champions) | Whole-body SMM from ultrasound-derived prediction equations | Competition SQ, BP, DL | Simple r: SMM vs SQ 0.93, BP 0.88, DL 0.84. SQ/SMM and BP/SMM ratios constant across 56–145 kg classes. DL/SMM vs DL r = −0.47 | **No.** These are correlations, not adjusted for body mass. Elite athletes only. At most a structural hint that strength scales roughly with SMM (ratio constancy) |
+| Ferland et al., J Sports Med Phys Fitness 2020;60(3):407-16 (PMID 31663317) — ABSTRACT_ONLY | 15 drug-free classic powerlifters (9 M, 6 F) | DXA lean tissue, arm/leg mass, BMC, BMD | Competition SQ, BP, DL | Pearson r: lean tissue 0.61–0.95 | **No.** It is lean mass (not SMM), simple correlations, n = 15 |
+| JFMK 2021;6(1):17 (PMC7930971, doi 10.3390/jfmk6010017) — ABSTRACT_ONLY | 16 M / 14 F athletes | LBM; muscle thickness by ultrasound | 1RM BP, DL, SQ | Sex comparisons adjusted for LBM | **No.** LBM, not SMM; no coefficient |
+| JFMK 2023;8(1):19 (PMC9944492) — ABSTRACT_ONLY | 19 M / 17 F trained | Lean mass, height | 1RM SQ, BP; AMRAP at 60% | Lean mass and height r ≥ 0.66 with 1RM | **No.** Correlations |
+| JFMK 2024;9(2):89 (PMC11130886) — ABSTRACT_ONLY | 8 M / 3 F powerlifters, 12 weeks | LBM; quadriceps CSA | 1RM SQ, BP, DL | 1RM–LBM r > 0.75; Δ1RM correlated with ΔLBM | **No.** LBM; n = 11 |
+
+**Conclusion.** No co-observed whole-body SMM and three-lift data, and no coefficient adjusted for body mass, sex or age, were found.
+- β_M (B1) is NOT_EVALUATED, and B2 empirical calibration is NOT_EVALUATED.
+- B2 r ∈ {0.2, 0.4} remain engineering exploration values. B0 (r = 0) stays the default.
+- ALM, FFM, LBM and SMM are not interchangeable, and athlete results are not transferred to Korean adults.

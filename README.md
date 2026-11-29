@@ -15,7 +15,8 @@ This repository is separate from the FitGraph service repository on purpose: thi
 | FG-P2-002 | Joint distribution model, unobserved-variable research, baseline virtual-population generator and validation | Conditionally reviewed |
 | FG-P2-003 | Bench/squat/deadlift e1RM model, KNHANES grip, caffeine pipeline, validation reporting | Partly done; conditionally reviewed |
 | FG-P2-003-1 | Strength model v2 (quantile interpolation, rank copula), caffeine v2, SMM gate, integrated generator | Reviewed by ChatGPT |
-| FG-P2-003-2 | Provisional whole-body SMM (Kim 2002 M3; P0/P1/P1_EXT; P2 blocked), body-score strength sensitivity, domestic caffeine mapping, grip–body analysis | Submitted for review |
+| FG-P2-003-2 | Provisional whole-body SMM (Kim 2002 M3; P0/P1/P1_EXT; P2 blocked), body-score strength sensitivity, domestic caffeine mapping, grip–body analysis | Conditionally reviewed |
+| FG-P2-003-3 | SMM-conditional strength (B2 exploratory, B0 default), KNHANES joint macronutrient model, generator v0.4, Phase 3/4 research preparation (D1–D4 documents) | Submitted for review |
 
 Population: Korean adults aged 18–64, both sexes, who did resistance training on ≥1 day in the past week (KNHANES `BE5_1` ∈ {2..6}).
 
@@ -34,6 +35,10 @@ Population: Korean adults aged 18–64, both sexes, who did resistance training 
 | `src/generate_population_v2.py` | Integrated generator (base → strength → caffeine → SMM) with per-module RNG streams and provenance |
 | `src/dashboard_003_1.py` | Local HTML dashboard (003-1) |
 | `src/report_003_2.py`, `src/integration_003_2.py` | 003-2 SMM and body-strength checks; integrated runs, before/after and dashboard |
+| `src/strength_conditional_smm.py` | SMM as a direct conditional input to latent e1RM (B0 / B2 / B1 interface) |
+| `src/nutrition_joint.py`, `src/fitgraph_knhanes_nutrition_joint.py` | Joint daily macronutrient model (N1 compositional / N2 copula) and the researcher-run KNHANES fit with 2024 check |
+| `src/integration_003_3.py` | 003-3 checks, generator v0.4 runs and dashboard |
+| `docs/behavior_input_candidates.md`, `docs/dynamics_model_candidates.md`, `docs/behavior_intervention_evidence.md`, `docs/research_review_package_003_3.md` | FitGraph event contract, physiology candidates, behaviour evidence, Phase 3/4 review package |
 | `src/fitgraph_knhanes_grip_bodycomp.py` | Researcher-run: KNHANES 2022 grip vs ALM/FFM/training frequency |
 | `config/knhanes_variables.json` | Variables, weights and pooling rules, with citations to the official 이용지침서 |
 | `docs/validation_criteria.md` | Validation criteria, written before any results were seen |
@@ -75,6 +80,13 @@ python src/fitgraph_knhanes_grip_bodycomp.py --data-dir <KNHANES_DIR>
 python src/report_003_2.py
 python src/integration_003_2.py
 python src/generate_population_v2.py --params results/knhanes_model_params.json --strength results/v003_1/strength_params_v2.json --caffeine results/v003_2/caffeine_validation_v2b.json --caffeine-scenario DOMESTIC_BREWED --smm-scenario P0 --strength-dependence athlete --n 20000 --seed 20261130 --out results/v003_2/virtual_population.csv
+```
+
+FG-P2-003-3:
+```
+python src/fitgraph_knhanes_nutrition_joint.py --data-dir <KNHANES_DIR>
+python src/integration_003_3.py
+python src/generate_population_v2.py --params results/knhanes_model_params.json --strength results/v003_1/strength_params_v2.json --caffeine results/v003_2/caffeine_validation_v2b.json --caffeine-scenario DOMESTIC_BREWED --nutrition results/v003_3/nutrition_joint.json --nutrition-model N1 --smm-conditional results/v003_3/smm_conditional_model.json --strength-dependence athlete --n 20000 --seed 20261130 --out results/v003_3/virtual_population.csv
 ```
 
 ## Tests

@@ -27,14 +27,18 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import caffeine_v2 as c2  # noqa: E402
+import nutrition_joint as nj  # noqa: E402
+import strength_conditional_smm as cs  # noqa: E402
 import population_generator as pg  # noqa: E402
 import smm_model as smm  # noqa: E402
 import strength_model_v2 as s2  # noqa: E402
 
-GEN2_VERSION = "0.3.0"  # FG-P2-003-2: provisional SMM, strength dependence and caffeine scenarios
+GEN2_VERSION = "0.4.0"  # FG-P2-003-3: SMM-conditional strength, joint nutrition, sleep range flag
 DEFAULT_SCENARIO = {"strength_model": "Q_T1", "lambda": 0.75, "age_scenario": "AGE_NEAREST",
                     "pbf_source": "primary_2022_wt_bia", "hw_source": "pooled_2022_2024", "with_nutrition": True,
-                    "strength_dependence": "athlete", "smm_scenario": "P0", "caffeine_scenario": None}
+                    "strength_dependence": "athlete", "smm_scenario": "P0", "caffeine_scenario": None,
+                    "nutrition_model": "N1", "nutrition_resid": "emp"}
+SLEEP_RANGE = (3.0, 14.0)  # flag only (h/day); the 003-2 normal draw is kept so the base population is unchanged
 DEPENDENCE = {"athlete": 0.0, "body_rho_0.2": 0.2, "body_rho_0.4": 0.4}
 
 
@@ -67,22 +71,40 @@ def _child_int(ss: np.random.SeedSequence) -> int:
 
 
 def generate_population_v2(params: dict, strength_params: dict | None, caffeine_params: dict | None, smm_params: dict | None,
-                           n: int, seed: int, scenario_config: dict | None = None) -> tuple[pd.DataFrame, dict]:
+                           n: int, seed: int, scenario_config: dict | None = None, nutrition_params: dict | None = None,
+                           smm_conditional: dict | None = None) -> tuple[pd.DataFrame, dict]:
+    """v0.4 order: base -> SMM (verified gate + provisional) -> strength (optionally SMM-conditional) -> caffeine ->
+    nutrition. SeedSequence children keep their identity (0 base, 1 strength, 2 caffeine, 3 SMM, 4 nutrition), so
+    reordering or adding modules never changes another module's draws."""
     sc = {**DEFAULT_SCENARIO, **(scenario_config or {})}
-    ss_base, ss_str, ss_caf, ss_smm = np.random.SeedSequence(seed).spawn(4)
+    ss_base, ss_str, ss_caf, ss_smm, ss_nut = np.random.SeedSequence(seed).spawn(5)
     pop, base_meta = pg.generate(params, n, _child_int(ss_base), sc["pbf_source"], sc["hw_source"], sc["with_nutrition"])
     pop["pid"] = [f"v2-{seed}-{i:06d}" for i in range(n)]
     if "N_EN_singleday" in pop:
         pop["nutrition_scope"] = "single_day_draw (not usual intake)"
+    slp = pop["SLP_WEEK"].to_numpy(float)
+    pop["sleep_out_of_range"] = (slp < SLEEP_RANGE[0]) | (slp > SLEEP_RANGE[1])
     prov = {"generator": "generate_population_v2.py", "version": GEN2_VERSION, "seed": seed, "n": n, "scenario": sc,
-            "rng_streams": "SeedSequence(seed).spawn(4): base, strength, caffeine, smm", "base": base_meta, "modules": {}}
+            "rng_streams": "SeedSequence(seed).spawn(5): base, strength, caffeine, smm, nutrition", "base": base_meta,
+            "sleep_out_of_range_share": float(pop["sleep_out_of_range"].mean()), "modules": {}}
 
+    ss_smm_ver, ss_smm_prov = ss_smm.spawn(2)
+    pop, m = smm.add_smm(pop, smm_params, ss_smm_ver)
+    prov["modules"]["smm"] = m
+    pop, m2 = smm.add_smm_provisional(pop, sc["smm_scenario"], ss_smm_prov)
+    prov["modules"]["smm_provisional"] = m2
+
+    dep = sc["strength_dependence"]
     if strength_params:
-        rho = DEPENDENCE[sc["strength_dependence"]]
-        A = body_score(pop, params, sc["pbf_source"]) if rho else None
-        pop, m = s2.add_strength_v2(pop, strength_params, ss_str, sc["strength_model"], sc["lambda"], sc["age_scenario"], rho=rho, body_score=A)
-        prov["modules"]["strength"] = {**m, "version": s2.SM2_VERSION, "dependence": sc["strength_dependence"],
-                                       "dependence_status": "default (athlete copula)" if not rho else "SENSITIVITY: assumed body-strength correlation, not a Korean estimate"}
+        if dep in cs.R_SCENARIOS:
+            pop, m = cs.add_strength_smm(pop, strength_params, ss_str, smm_conditional, dep, sc["strength_model"], sc["lambda"], sc["age_scenario"])
+            status = m["status"]
+        else:
+            rho = DEPENDENCE[dep]
+            A = body_score(pop, params, sc["pbf_source"]) if rho else None
+            pop, m = s2.add_strength_v2(pop, strength_params, ss_str, sc["strength_model"], sc["lambda"], sc["age_scenario"], rho=rho, body_score=A)
+            status = "default (athlete copula)" if not rho else "SENSITIVITY: assumed body-strength correlation, not a Korean estimate"
+        prov["modules"]["strength"] = {**m, "version": s2.SM2_VERSION, "dependence": dep, "dependence_status": status}
     else:
         for l in s2.LIFTS:
             pop[f"latent_e1rm_{l}_kg"] = np.nan
@@ -105,11 +127,18 @@ def generate_population_v2(params: dict, strength_params: dict | None, caffeine_
         pop["caf_missing_reason"] = "no caffeine parameters (researcher run pending)"
         prov["modules"]["caffeine"] = {"status": "NOT_GENERATED"}
 
-    ss_smm_ver, ss_smm_prov = ss_smm.spawn(2)
-    pop, m = smm.add_smm(pop, smm_params, ss_smm_ver)
-    prov["modules"]["smm"] = m
-    pop, m2 = smm.add_smm_provisional(pop, sc["smm_scenario"], ss_smm_prov)
-    prov["modules"]["smm_provisional"] = m2
+    if nutrition_params:
+        if "N_EN_singleday" in pop:
+            pop = pop.rename(columns={"N_EN_singleday": "N_EN_singleday_legacy_v0_3"})
+        g = nj.generate(nutrition_params, pop.sex.to_numpy(), pop.age.to_numpy(float), pop.HE_wt.to_numpy(float),
+                        np.random.default_rng(ss_nut), sc["nutrition_model"], sc["nutrition_resid"])
+        for c in g.columns:
+            pop[c] = g[c].round(2).to_numpy()
+        pop["nutrition_scope"] = "single_day_draw (not usual intake); joint macronutrient model " + sc["nutrition_model"] + "/" + sc["nutrition_resid"]
+        prov["modules"]["nutrition"] = {"status": "GENERATED", "version": nj.NJ_VERSION, "model": sc["nutrition_model"],
+                                        "resid": sc["nutrition_resid"], "redraws": g.attrs.get("redraws", 0)}
+    else:
+        prov["modules"]["nutrition"] = {"status": "LEGACY_ENERGY_ONLY" if "N_EN_singleday" in pop else "NOT_GENERATED"}
     return pop, prov
 
 
@@ -148,7 +177,10 @@ def main(argv=None) -> int:
     ap.add_argument("--caffeine", type=Path, help="caffeine validation JSON with scenarios.<label>.params")
     ap.add_argument("--caffeine-scenario", default="BREWED", help="scenario label inside the caffeine JSON (e.g. BREWED, UNIT_UNKNOWN, DOMESTIC_BREWED)")
     ap.add_argument("--smm-scenario", default="P0", choices=["none", *smm.SMM_SCENARIOS])
-    ap.add_argument("--strength-dependence", default="athlete", choices=list(DEPENDENCE))
+    ap.add_argument("--strength-dependence", default="athlete", choices=list(DEPENDENCE) + [k for k in cs.R_SCENARIOS if k != "B0"])
+    ap.add_argument("--nutrition", type=Path, help="nutrition_joint.json (params) from the researcher-run fit")
+    ap.add_argument("--nutrition-model", default="N1", choices=["N1", "N2"])
+    ap.add_argument("--smm-conditional", type=Path, help="fitted SMM conditional model JSON (needed for B2_*)")
     ap.add_argument("--smm", type=Path)
     ap.add_argument("--n", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=20261130)
@@ -173,7 +205,10 @@ def main(argv=None) -> int:
         sm_p = json.loads(a.smm.read_text(encoding="utf-8")) if a.smm else None
     scen = {"smm_scenario": a.smm_scenario, "strength_dependence": a.strength_dependence,
             "caffeine_scenario": a.caffeine_scenario if cp else None, **json.loads(a.scenario)}
-    pop, prov = generate_population_v2(params, sp, cp, sm_p, a.n, a.seed, scen)
+    nut = json.loads(a.nutrition.read_text(encoding="utf-8"))["params"] if (not a.demo and a.nutrition) else None
+    cmod = json.loads(a.smm_conditional.read_text(encoding="utf-8")) if (not a.demo and a.smm_conditional) else None
+    scen["nutrition_model"] = a.nutrition_model
+    pop, prov = generate_population_v2(params, sp, cp, sm_p, a.n, a.seed, scen, nutrition_params=nut, smm_conditional=cmod)
     prov["inputs_sha256"] = {k: _sha(v) for k, v in (("params", a.params), ("strength", a.strength), ("caffeine", a.caffeine), ("smm", a.smm))}
     prov["synthetic_demo"] = bool(a.demo)
     a.out.parent.mkdir(parents=True, exist_ok=True)
